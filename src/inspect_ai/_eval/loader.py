@@ -24,6 +24,7 @@ from inspect_ai._util.registry import (
     is_registry_object,
     registry_info,
     registry_lookup,
+    registry_namespaced_names,
     registry_params,
 )
 from inspect_ai._util.rich import escape_control_characters
@@ -905,6 +906,11 @@ def scorer_from_log_name(name: str, task_path: Path | None, /, **kwargs: Any) ->
     tried again. The import is printed and logged so that `inspect score`
     shows what it loaded.
 
+    Logs record a scorer from an extension package by its unqualified name
+    (`my_scorer` for `my_package/my_scorer`), which the registry doesn't
+    resolve, so a bare name that isn't registered falls back to the one
+    namespaced scorer with that name.
+
     Args:
         name: Scorer name.
         task_path: Task file recorded in the log, if any.
@@ -914,7 +920,7 @@ def scorer_from_log_name(name: str, task_path: Path | None, /, **kwargs: Any) ->
         PrerequisiteError: If the scorer cannot be found or loaded.
     """
     try:
-        return scorer_from_registry(name, **kwargs)
+        return scorer_from_registry(_log_scorer_name(name), **kwargs)
     except ValueError:
         # We need a valid path to a scorer file to try to load the scorer from there
         if not task_path:
@@ -937,7 +943,7 @@ def scorer_from_log_name(name: str, task_path: Path | None, /, **kwargs: Any) ->
         # We have the path to a file, so load that and try again
         try:
             load_module(task_path)
-            return scorer_from_registry(name, **kwargs)
+            return scorer_from_registry(_log_scorer_name(name), **kwargs)
         except ValueError:
             # we still couldn't load this, request the user provide a path
             raise PrerequisiteError(
@@ -948,6 +954,23 @@ def scorer_from_log_name(name: str, task_path: Path | None, /, **kwargs: Any) ->
             raise PrerequisiteError(
                 f"The scorer '{name}' in the file '{task_pretty_path}' couldn't be loaded. Please provide a path to the file containing the scorer using the '--scorer' parameter."
             )
+
+
+def _log_scorer_name(name: str) -> str:
+    """The registered name a scorer name read from a log stands for."""
+    if (
+        "/" in name
+        or registry_lookup("scorer", name) is not None
+        or registry_lookup("scanner", name) is not None
+    ):
+        return name
+    matches = registry_namespaced_names("scorer", name)
+    if len(matches) > 1:
+        raise PrerequisiteError(
+            f"The scorer '{name}' recorded in the log matches several registered scorers "
+            f"({', '.join(matches)}). Please choose one using the '--scorer' parameter."
+        )
+    return matches[0] if matches else name
 
 
 def print_record(record: str) -> None:

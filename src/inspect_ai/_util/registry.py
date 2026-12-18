@@ -318,6 +318,21 @@ def registry_lookup(type: RegistryType, name: str) -> object | None:
         return o
 
 
+def registry_namespaced_names(type: RegistryType, name: str) -> list[str]:
+    """Registered names of `type` that are `name` under some package namespace.
+
+    Logs record extension objects by their unqualified name (e.g. `my_scorer`
+    for `my_package/my_scorer`), so resolving a name read from a log needs the
+    namespaced names it could stand for.
+    """
+    prefix, suffix = f"{type}:", f"/{name}"
+    return sorted(
+        key.removeprefix(prefix)
+        for key in _registry
+        if key.startswith(prefix) and key.endswith(suffix)
+    )
+
+
 def registry_has(type: RegistryType, name: str) -> bool:
     """Whether `name` is already registered as `type`, without loading entry points.
 

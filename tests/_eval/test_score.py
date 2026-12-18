@@ -1765,6 +1765,59 @@ def test_recorded_scorer_option_called_name_reaches_factory() -> None:
     assert received_names == ["custom"]
 
 
+def _package_scorer(package: str, name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Register a scorer as an extension package would, as `<package>/<name>`."""
+    import inspect_ai._util.registry as registry
+
+    with monkeypatch.context() as m:
+        m.setattr(registry, "get_installed_package_name", lambda o: package)
+
+        @scorer(metrics=[accuracy()], name=name)
+        def package_scorer() -> Scorer:
+            async def score(state: TaskState, target: Target) -> Score:
+                return Score(value=1)
+
+            return score
+
+
+@pytest.fixture
+def package_scorers() -> Iterator[list[str]]:
+    from inspect_ai._util.registry import _registry, registry_key
+
+    names: list[str] = []
+    yield names
+    for name in names:
+        _registry.pop(registry_key("scorer", name), None)
+
+
+def test_recorded_package_scorer_resolves_to_its_namespaced_name(
+    package_scorers: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # logs record extension scorers unqualified: fancy_pkg/pkg_only_scorer -> pkg_only_scorer
+    from inspect_ai._util.registry import registry_info
+
+    _package_scorer("fancy_pkg", "pkg_only_scorer", monkeypatch)
+    package_scorers.append("fancy_pkg/pkg_only_scorer")
+
+    scorers = resolve_scorers(_scorer_log("pkg_only_scorer"))
+    assert registry_info(scorers[0]).name == "fancy_pkg/pkg_only_scorer"
+
+
+def test_recorded_package_scorer_in_two_packages_is_ambiguous(
+    package_scorers: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from inspect_ai._util.error import PrerequisiteError
+
+    for package in ("pkg_a", "pkg_b"):
+        _package_scorer(package, "shared_pkg_scorer", monkeypatch)
+        package_scorers.append(f"{package}/shared_pkg_scorer")
+
+    with pytest.raises(
+        PrerequisiteError, match="pkg_a/shared_pkg_scorer, pkg_b/shared_pkg_scorer"
+    ):
+        resolve_scorers(_scorer_log("shared_pkg_scorer"))
+
+
 LOG_BASE_URL = "https://scoring.invalid/v1"
 
 
