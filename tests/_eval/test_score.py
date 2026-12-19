@@ -1028,6 +1028,43 @@ async def test_score(
             assert scores_passed_to_scorer == expected_scores_passed_to_scorer
 
 
+DOTENV_VAR = "INSPECT_TEST_SCORE_DOTENV_VAR"
+
+
+@scorer(metrics=[accuracy()])
+def dotenv_scorer() -> Scorer:
+    async def score(state: TaskState, target: Target) -> Score:
+        import os
+
+        return Score(value=1, explanation=str(os.environ.get(DOTENV_VAR)))
+
+    return score
+
+
+def test_score_reads_dotenv_like_eval(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from inspect_ai import eval as inspect_eval
+
+    log = inspect_eval(
+        Task(dataset=[Sample(input="a", target="a")], scorer=match()),
+        model="mockllm/model",
+        log_dir=str(tmp_path / "logs"),
+        display="none",
+    )[0]
+    (tmp_path / ".env").write_text(f"{DOTENV_VAR}=from-dotenv\n")
+    monkeypatch.chdir(tmp_path)
+    # restored to unset at teardown, whatever init_dotenv() writes
+    monkeypatch.setenv(DOTENV_VAR, "unset")
+    monkeypatch.delenv(DOTENV_VAR)
+
+    scored = score(log, scorers=[dotenv_scorer()], action="overwrite", display="none")
+
+    assert scored.samples is not None
+    assert scored.samples[0].scores is not None
+    assert scored.samples[0].scores["dotenv_scorer"].explanation == "from-dotenv"
+
+
 @skip_if_no_openai
 def test_score_append_with_unavailable_metrics():
     """Test that score_async(action="append") works with unavailable metrics.
